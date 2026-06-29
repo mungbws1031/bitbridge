@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import { useSimStore } from '../../store/simulationStore'
 import { ComponentNode } from './ComponentNode'
 import { WirePath } from './WirePath'
@@ -149,6 +149,8 @@ export function SimCanvas() {
   } = useSimStore()
 
   const [pendingPin, setPendingPin] = useState<Pin | null>(null)
+  const [placingType, setPlacingType] = useState<Component['type'] | null>(null)
+  const [ghostPos, setGhostPos] = useState<{ x: number; y: number } | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
 
   const palette = mode === 'circuit' ? CIRCUIT_PALETTE : FIRMWARE_PALETTE
@@ -158,13 +160,26 @@ export function SimCanvas() {
     ? ['power', 'passive', 'active', 'measure'] as const
     : ['active', 'passive'] as const
 
-  const handlePaletteAdd = useCallback((type: Component['type']) => {
-    const id = `${type.toLowerCase()}${compCounter++}`
-    const pos = { x: 80 + Math.random() * 280, y: 80 + Math.random() * 220 }
-    addComponent(makeComponent(type, id, pos))
-  }, [addComponent])
+  // SVG 좌표 변환
+  const svgPoint = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    const svg = svgRef.current
+    if (!svg) return { x: 0, y: 0 }
+    const pt = svg.createSVGPoint()
+    pt.x = e.clientX
+    pt.y = e.clientY
+    const tp = pt.matrixTransform(svg.getScreenCTM()!.inverse())
+    return { x: Math.round(tp.x / 10) * 10, y: Math.round(tp.y / 10) * 10 }
+  }, [])
+
+  // 팔레트 클릭 → 배치 모드 진입
+  const handlePaletteSelect = useCallback((type: Component['type']) => {
+    setPlacingType(prev => prev === type ? null : type)
+    setPendingPin(null)
+    selectComponent(null)
+  }, [selectComponent])
 
   const handlePinClick = useCallback((pin: Pin) => {
+    if (placingType) return  // 배치 모드 중엔 핀 클릭 무시
     if (!pendingPin) {
       setPendingPin(pin)
       return
@@ -173,12 +188,34 @@ export function SimCanvas() {
       addConnection({ id: `conn_${Date.now()}`, fromPinId: pendingPin.id, toPinId: pin.id })
     }
     setPendingPin(null)
-  }, [pendingPin, addConnection])
+  }, [pendingPin, addConnection, placingType])
 
-  const handleCanvasClick = useCallback(() => {
+  const handleCanvasClick = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    if (placingType) {
+      const pos = svgPoint(e)
+      const id = `${placingType.toLowerCase()}${compCounter++}`
+      addComponent(makeComponent(placingType, id, { x: pos.x - 22, y: pos.y - 28 }))
+      // Shift 누른 채 클릭하면 배치 모드 유지, 아니면 종료
+      if (!e.shiftKey) setPlacingType(null)
+      return
+    }
     setPendingPin(null)
     selectComponent(null)
-  }, [selectComponent])
+  }, [placingType, svgPoint, addComponent, selectComponent])
+
+  const handleMouseMove = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    if (placingType) setGhostPos(svgPoint(e))
+    else setGhostPos(null)
+  }, [placingType, svgPoint])
+
+  // Escape로 배치 모드 취소
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setPlacingType(null); setPendingPin(null) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // 핀 신호 맵
   const pinSignals: Record<string, 0 | 1> = {}
@@ -204,9 +241,14 @@ export function SimCanvas() {
             <div key={grp} className="flex items-center gap-1">
               <span className="text-gray-600 text-xs mr-1">{GROUP_LABELS[grp]}:</span>
               {items.map(p => (
-                <button key={p.type} onClick={() => handlePaletteAdd(p.type)}
+                <button key={p.type}
+                  onClick={() => handlePaletteSelect(p.type)}
                   title={p.desc}
-                  className="flex items-center gap-1 px-2 py-1 text-xs text-gray-200 bg-gray-700 hover:bg-gray-600 rounded-lg border border-gray-600 transition-all hover:scale-105">
+                  className={`flex items-center gap-1 px-2 py-1 text-xs rounded-lg border transition-all hover:scale-105 ${
+                    placingType === p.type
+                      ? 'bg-indigo-600 border-indigo-400 text-white ring-2 ring-indigo-400'
+                      : 'text-gray-200 bg-gray-700 hover:bg-gray-600 border-gray-600'
+                  }`}>
                   <span>{p.emoji}</span>
                   <span className="hidden sm:inline">{p.label}</span>
                 </button>
@@ -214,20 +256,27 @@ export function SimCanvas() {
             </div>
           )
         })}
-        {pendingPin && (
-          <span className="ml-auto text-xs text-purple-300 animate-pulse bg-purple-900/30 px-2 py-1 rounded-lg border border-purple-700">
-            ✦ [{pendingPin.name}] — 연결할 핀 클릭
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {placingType && (
+            <span className="text-xs text-indigo-300 animate-pulse bg-indigo-900/40 px-2 py-1 rounded-lg border border-indigo-700">
+              📍 PCB 위 클릭해서 배치 · Shift+클릭: 연속 배치 · ESC: 취소
+            </span>
+          )}
+          {pendingPin && !placingType && (
+            <span className="text-xs text-purple-300 animate-pulse bg-purple-900/30 px-2 py-1 rounded-lg border border-purple-700">
+              ✦ [{pendingPin.name}] — 연결할 핀 클릭
+            </span>
+          )}
+        </div>
       </div>
 
       {/* SVG Canvas */}
       <svg
         ref={svgRef}
         className="flex-1 w-full h-full"
-        style={{ background: '#0f172a' }}
+        style={{ background: '#0f172a', cursor: placingType ? 'crosshair' : 'default' }}
         onClick={handleCanvasClick}
-        onKeyDown={(e) => e.key === 'Escape' && setPendingPin(null)}
+        onMouseMove={handleMouseMove}
         tabIndex={0}
       >
         <defs>
@@ -252,10 +301,18 @@ export function SimCanvas() {
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         {/* 빈 상태 힌트 */}
-        {mode === 'circuit' && components.length === 0 && (
-          <text x="50%" y="45%" textAnchor="middle" fill="#1e3a5f" fontSize={16} fontFamily="sans-serif">
-            🔋 전지 → 💡 LED → ⏚ 접지 순서로 연결해 보세요!
-          </text>
+        {mode === 'circuit' && components.length === 0 && !placingType && (
+          <>
+            <text x="50%" y="42%" textAnchor="middle" fill="#1e3a5f" fontSize={18} fontFamily="sans-serif">
+              위 팔레트에서 소자를 선택한 후
+            </text>
+            <text x="50%" y="50%" textAnchor="middle" fill="#1e3a5f" fontSize={18} fontFamily="sans-serif">
+              여기를 클릭해서 올려놓으세요!
+            </text>
+            <text x="50%" y="58%" textAnchor="middle" fill="#172554" fontSize={13} fontFamily="sans-serif">
+              🔋 전지 → 💡 LED → ⏚ 접지 순서로 연결하면 불이 켜져요
+            </text>
+          </>
         )}
 
         {/* 와이어 */}
@@ -294,6 +351,27 @@ export function SimCanvas() {
             onSelect={selectComponent}
           />
         ))}
+
+        {/* 배치 고스트 */}
+        {placingType && ghostPos && (() => {
+          const item = palette.find(p => p.type === placingType)
+          return (
+            <g style={{ pointerEvents: 'none', opacity: 0.55 }}>
+              <rect
+                x={ghostPos.x - 28} y={ghostPos.y - 32}
+                width={60} height={60}
+                rx={8}
+                fill="#312e81" stroke="#818cf8" strokeWidth={1.5} strokeDasharray="5,3"
+              />
+              <text x={ghostPos.x} y={ghostPos.y - 6} textAnchor="middle" fontSize={22} dominantBaseline="middle">
+                {item?.emoji ?? '?'}
+              </text>
+              <text x={ghostPos.x} y={ghostPos.y + 18} textAnchor="middle" fontSize={9} fill="#a5b4fc">
+                {item?.label}
+              </text>
+            </g>
+          )
+        })()}
 
         {/* 노이즈 인디케이터 */}
         {mode === 'circuit' && <NoiseIndicators noises={noises} />}
