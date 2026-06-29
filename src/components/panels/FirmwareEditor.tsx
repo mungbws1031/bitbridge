@@ -6,7 +6,7 @@ const PLACEHOLDER = `// BitBridge 펌웨어 에디터
 // ─────────────────────────────────
 // 레지스터:
 //   DDR_A = 0xFF;    포트 A 전체 출력 설정
-//   ODR_A = 0x01;    PA0 HIGH → LED ON
+//   ODR_A = 0x01;    PA0 HIGH (LED ON)
 //   IDR_A            입력 레지스터 읽기
 //   delay(500);      500ms 대기
 // ─────────────────────────────────
@@ -28,9 +28,7 @@ export function FirmwareEditor() {
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-3 py-1.5 bg-gray-800 border-b border-gray-700 shrink-0">
         <span className="text-xs text-gray-400 font-mono">📝 Firmware</span>
-        {isRunning && (
-          <span className="text-xs text-green-400 font-mono animate-pulse">RUNNING</span>
-        )}
+        {isRunning && <span className="text-xs text-green-400 font-mono animate-pulse">RUNNING</span>}
       </div>
       <div className="flex-1 min-h-0">
         <Editor

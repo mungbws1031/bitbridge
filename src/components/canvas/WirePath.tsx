@@ -15,10 +15,11 @@ export function WirePath({ from, to, signal, highlighted, onDoubleClick }: Props
 
   return (
     <>
+      {/* Wider invisible hit area */}
       <path d={d} stroke="transparent" strokeWidth={10} fill="none"
         style={{ cursor: 'pointer' }} onDoubleClick={onDoubleClick} />
       <path d={d} stroke={color} strokeWidth={highlighted ? 2.5 : 1.5} fill="none"
-        style={{ pointerEvents: 'none', transition: 'stroke 0.1s' }} />
+        style={{ pointerEvents: 'none' }} />
     </>
   )
 }

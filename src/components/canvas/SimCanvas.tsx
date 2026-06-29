@@ -5,11 +5,11 @@ import { WirePath } from './WirePath'
 import type { Pin, Component } from '../../engine/types'
 import { getPinNet } from '../../engine/netlist'
 
-const PALETTE: Array<{ type: Component['type']; label: string }> = [
-  { type: 'MCU', label: '+ MCU' },
-  { type: 'LED', label: '+ LED' },
-  { type: 'BUTTON', label: '+ Button' },
-  { type: 'RESISTOR', label: '+ R' },
+const PALETTE_ITEMS: Array<{ type: Component['type']; label: string; color: string }> = [
+  { type: 'MCU', label: '+ MCU', color: '#1e3a5f' },
+  { type: 'LED', label: '+ LED', color: '#374151' },
+  { type: 'BUTTON', label: '+ Button', color: '#4b5563' },
+  { type: 'RESISTOR', label: '+ R', color: '#374151' },
 ]
 
 let compCounter = 0
@@ -65,7 +65,7 @@ export function SimCanvas() {
 
   const handlePaletteAdd = useCallback((type: Component['type']) => {
     const id = `${type.toLowerCase()}${compCounter++}`
-    const pos = { x: 80 + Math.random() * 280, y: 60 + Math.random() * 220 }
+    const pos = { x: 80 + Math.random() * 300, y: 80 + Math.random() * 250 }
     addComponent(makeComponent(type, id, pos))
   }, [addComponent])
 
@@ -80,19 +80,23 @@ export function SimCanvas() {
     setPendingPin(null)
   }, [pendingPin, addConnection])
 
+  // Build pin signal map from netlist
   const pinSignals: Record<string, 0 | 1> = {}
   for (const net of netlist.values()) {
-    for (const pinId of net.pinIds) pinSignals[pinId] = net.signal
+    for (const pinId of net.pinIds) {
+      pinSignals[pinId] = net.signal
+    }
   }
 
+  // All pins flat
   const allPins = components.flatMap(c => c.pins)
 
   return (
     <div className="flex flex-col h-full">
-      {/* Palette */}
+      {/* Palette toolbar */}
       <div className="flex items-center gap-2 px-3 py-2 bg-gray-800 border-b border-gray-700 shrink-0">
-        <span className="text-xs text-gray-500">부품:</span>
-        {PALETTE.map(p => (
+        <span className="text-xs text-gray-500 mr-1">부품:</span>
+        {PALETTE_ITEMS.map(p => (
           <button key={p.type} onClick={() => handlePaletteAdd(p.type)}
             className="px-2.5 py-1 text-xs text-gray-200 bg-gray-700 hover:bg-gray-600 rounded border border-gray-600 transition-colors">
             {p.label}
@@ -100,21 +104,24 @@ export function SimCanvas() {
         ))}
         {pendingPin && (
           <span className="ml-3 text-xs text-purple-300 animate-pulse">
-            ✦ [{pendingPin.name}] 선택됨 — 연결할 핀 클릭 (빈 곳 클릭으로 취소)
+            ✦ [{pendingPin.name}] 선택 — 연결할 핀 클릭 (캔버스 클릭으로 취소)
           </span>
         )}
-        <span className="ml-auto text-xs text-gray-600">더블클릭으로 와이어 삭제</span>
       </div>
 
       {/* SVG Canvas */}
-      <svg ref={svgRef} className="flex-1 w-full"
+      <svg
+        ref={svgRef}
+        className="flex-1 w-full h-full"
         style={{ background: '#0f172a' }}
         onClick={() => setPendingPin(null)}
         onKeyDown={(e) => e.key === 'Escape' && setPendingPin(null)}
-        tabIndex={0}>
+        tabIndex={0}
+      >
+        {/* Grid dots */}
         <defs>
           <pattern id="grid" x="0" y="0" width="20" height="20" patternUnits="userSpaceOnUse">
-            <circle cx="10" cy="10" r="0.6" fill="#1e293b" />
+            <circle cx="10" cy="10" r="0.5" fill="#1e293b" />
           </pattern>
         </defs>
         <rect width="100%" height="100%" fill="url(#grid)" />
@@ -125,11 +132,12 @@ export function SimCanvas() {
           const toPin = allPins.find(p => p.id === conn.toPinId)
           if (!fromPin || !toPin) return null
           const net = getPinNet(netlist, conn.fromPinId)
-          const hl = highlightedPins.includes(conn.fromPinId) || highlightedPins.includes(conn.toPinId)
+          const highlighted = highlightedPins.includes(conn.fromPinId) || highlightedPins.includes(conn.toPinId)
           return (
             <WirePath key={conn.id}
               from={fromPin.position} to={toPin.position}
-              signal={net?.signal ?? 0} highlighted={hl}
+              signal={net?.signal ?? 0}
+              highlighted={highlighted}
               onDoubleClick={() => removeConnection(conn.id)} />
           )
         })}

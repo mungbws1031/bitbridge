@@ -1,3 +1,4 @@
+// src/store/simulationStore.ts
 import { create } from 'zustand'
 import type { Component, Connection, Netlist, SimWarning, SimSpeed, SimStatus, RegisterName } from '../engine/types'
 import type { VirtualMCU } from '../engine/virtualMCU'
@@ -34,6 +35,7 @@ interface SimStore {
   addConnection: (conn: Connection) => void
   removeConnection: (id: string) => void
   setFirmwareSource: (source: string) => void
+
   run: () => void
   pause: () => void
   reset: () => void
@@ -64,7 +66,9 @@ export const useSimStore = create<SimStore>((set, get) => ({
   addComponent: (comp) => set(s => ({ components: [...s.components, comp] })),
 
   updateComponentPosition: (id, pos) =>
-    set(s => ({ components: s.components.map(c => c.id === id ? { ...c, position: pos } : c) })),
+    set(s => ({
+      components: s.components.map(c => c.id === id ? { ...c, position: pos } : c),
+    })),
 
   addConnection: (conn) => set(s => {
     const connections = [...s.connections, conn]
@@ -170,8 +174,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
     const s = get()
     if (s.status !== 'running' && s.status !== 'paused') return
     if (s.firmware.done) {
-      const id = get()._intervalId
-      if (id) clearInterval(id)
+      const { _intervalId } = get()
+      if (_intervalId) clearInterval(_intervalId)
       set({ status: 'idle', _intervalId: null })
       return
     }

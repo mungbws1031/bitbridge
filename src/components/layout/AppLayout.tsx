@@ -23,7 +23,7 @@ export function AppLayout() {
   }
 
   return (
-    <div className="h-screen flex flex-col bg-gray-950 text-white overflow-hidden" style={{ userSelect: 'none' }}>
+    <div className="h-screen flex flex-col bg-gray-950 text-white overflow-hidden select-none">
       {/* Header */}
       <header className="flex items-center gap-4 px-4 py-2 bg-gray-900 border-b border-gray-700 shrink-0">
         <div className="flex items-center gap-2">
@@ -42,13 +42,13 @@ export function AppLayout() {
         </div>
       </header>
 
-      {/* Time controls */}
+      {/* Time controls bar */}
       <TimeControls />
 
-      {/* Main layout */}
+      {/* Main content */}
       <div className="flex flex-1 min-h-0">
-        {/* Canvas */}
-        <div className="flex-1 min-w-0 overflow-hidden">
+        {/* Canvas (left, flex-1) */}
+        <div className="flex-1 min-w-0 border-r border-gray-700 overflow-hidden">
           <SimCanvas />
         </div>
 
@@ -68,8 +68,8 @@ export function AppLayout() {
             ))}
           </div>
 
-          {/* Inspector */}
-          <div className="h-52 border-b border-gray-700 shrink-0 overflow-hidden">
+          {/* Inspector panel */}
+          <div className="h-48 border-b border-gray-700 shrink-0 overflow-hidden">
             {rightTab === 'registers' ? <RegisterInspector /> : <NetlistPanel />}
           </div>
 
@@ -78,6 +78,7 @@ export function AppLayout() {
             <FirmwareEditor />
           </div>
 
+          {/* Error panel */}
           <ErrorPanel />
         </div>
       </div>

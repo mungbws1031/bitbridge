@@ -14,7 +14,7 @@ interface Props {
 }
 
 const SIZES: Record<string, { w: number; h: number }> = {
-  MCU: { w: 90, h: 124 },
+  MCU: { w: 90, h: 120 },
   LED: { w: 36, h: 56 },
   BUTTON: { w: 48, h: 48 },
   RESISTOR: { w: 64, h: 24 },
@@ -22,7 +22,7 @@ const SIZES: Record<string, { w: number; h: number }> = {
   GND: { w: 24, h: 32 },
 }
 
-function getComponentFill(comp: Component): string {
+function getComponentColor(comp: Component): string {
   if (comp.type === 'MCU') return '#1e3a5f'
   if (comp.type === 'LED') {
     const s = comp.state as { kind: 'LED'; on: boolean }
@@ -30,7 +30,7 @@ function getComponentFill(comp: Component): string {
   }
   if (comp.type === 'BUTTON') {
     const s = comp.state as { kind: 'BUTTON'; pressed: boolean }
-    return s.pressed ? '#2563eb' : '#4b5563'
+    return s.pressed ? '#3b82f6' : '#4b5563'
   }
   return '#374151'
 }
@@ -63,33 +63,32 @@ export function ComponentNode({ component, highlightedPins, pinSignals, highligh
     window.addEventListener('mouseup', onMouseUp)
   }
 
-  const fill = getComponentFill(component)
+  const fill = getComponentColor(component)
   const stroke = highlighted ? '#fbbf24' : '#374151'
+  const strokeW = highlighted ? 2 : 1
+
   const isLEDOn = component.type === 'LED' && (component.state as { kind: 'LED'; on: boolean }).on
 
   return (
     <g transform={`translate(${x},${y})`} onMouseDown={handleMouseDown} style={{ cursor: 'move' }}>
-      {/* LED glow */}
       {isLEDOn && (
-        <rect x={-10} y={-10} width={size.w + 20} height={size.h + 20} rx={14}
-          fill="#fef08a" opacity={0.12} />
+        <rect x={-8} y={-8} width={size.w + 16} height={size.h + 16} rx={12}
+          fill="#fef08a" opacity={0.15} />
       )}
-      <rect width={size.w} height={size.h} rx={5} fill={fill} stroke={stroke} strokeWidth={highlighted ? 2 : 1} />
+      <rect width={size.w} height={size.h} rx={5} fill={fill} stroke={stroke} strokeWidth={strokeW} />
       <text x={size.w / 2} y={size.h / 2} textAnchor="middle" dominantBaseline="middle"
-        fill={isLEDOn ? '#1f2937' : 'white'} fontSize={11}
-        style={{ pointerEvents: 'none', userSelect: 'none' }}>
+        fill={isLEDOn ? '#1f2937' : 'white'} fontSize={11} style={{ pointerEvents: 'none', userSelect: 'none' }}>
         {component.label}
       </text>
 
-      {/* Button press overlay */}
       {component.type === 'BUTTON' && onButtonPress && (
-        <rect width={size.w} height={size.h} rx={5} fill="transparent" style={{ cursor: 'pointer' }}
+        <rect width={size.w} height={size.h} rx={5} fill="transparent"
+          style={{ cursor: 'pointer' }}
           onMouseDown={(e) => { e.stopPropagation(); onButtonPress(component.id, true) }}
           onMouseUp={() => onButtonPress(component.id, false)}
           onMouseLeave={() => onButtonPress(component.id, false)} />
       )}
 
-      {/* Pins */}
       {component.pins.map(pin => (
         <PinDot
           key={pin.id}
