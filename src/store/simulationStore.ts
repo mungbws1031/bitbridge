@@ -7,6 +7,7 @@ import { createVirtualMCU, setInputPin } from '../engine/virtualMCU'
 import { buildNetlist } from '../engine/netlist'
 import { compileFirmware } from '../engine/interpreter'
 import { createSimulation, tick } from '../engine/simulation'
+import { circuitTick } from '../engine/circuitSim'
 import type { PinName } from '../engine/virtualMCU'
 
 const TICK_INTERVALS: Record<SimSpeed, number> = {
@@ -15,7 +16,10 @@ const TICK_INTERVALS: Record<SimSpeed, number> = {
   normal: 16,
 }
 
+export type SimMode = 'circuit' | 'firmware'
+
 interface SimStore {
+  mode: SimMode
   components: Component[]
   connections: Connection[]
   netlist: Netlist
@@ -30,8 +34,10 @@ interface SimStore {
   highlightedPins: string[]
   highlightedComponentIds: string[]
 
+  setMode: (mode: SimMode) => void
   addComponent: (comp: Component) => void
   updateComponentPosition: (id: string, pos: { x: number; y: number }) => void
+  removeComponent: (id: string) => void
   addConnection: (conn: Connection) => void
   removeConnection: (id: string) => void
   setFirmwareSource: (source: string) => void
@@ -45,9 +51,11 @@ interface SimStore {
 
   _intervalId: ReturnType<typeof setInterval> | null
   _doTick: () => void
+  _rerunCircuit: () => void
 }
 
 export const useSimStore = create<SimStore>((set, get) => ({
+  mode: 'circuit',
   components: [],
   connections: [],
   netlist: new Map(),
@@ -63,22 +71,55 @@ export const useSimStore = create<SimStore>((set, get) => ({
   highlightedComponentIds: [],
   _intervalId: null,
 
-  addComponent: (comp) => set(s => ({ components: [...s.components, comp] })),
+  setMode: (mode) => {
+    const { _intervalId } = get()
+    if (_intervalId) clearInterval(_intervalId)
+    set({ mode, status: 'idle', _intervalId: null, tickCount: 0 })
+    if (mode === 'circuit') {
+      // 즉시 회로 계산
+      setTimeout(() => get()._rerunCircuit(), 0)
+    }
+  },
+
+  addComponent: (comp) => {
+    set(s => ({ components: [...s.components, comp] }))
+    if (get().mode === 'circuit') get()._rerunCircuit()
+  },
 
   updateComponentPosition: (id, pos) =>
     set(s => ({
       components: s.components.map(c => c.id === id ? { ...c, position: pos } : c),
     })),
 
-  addConnection: (conn) => set(s => {
-    const connections = [...s.connections, conn]
-    return { connections, netlist: buildNetlist(connections) }
-  }),
+  removeComponent: (id) => {
+    set(s => {
+      const components = s.components.filter(c => c.id !== id)
+      const removedPinIds = new Set(
+        (s.components.find(c => c.id === id)?.pins ?? []).map(p => p.id)
+      )
+      const connections = s.connections.filter(
+        c => !removedPinIds.has(c.fromPinId) && !removedPinIds.has(c.toPinId)
+      )
+      return { components, connections, netlist: buildNetlist(connections) }
+    })
+    if (get().mode === 'circuit') get()._rerunCircuit()
+  },
 
-  removeConnection: (id) => set(s => {
-    const connections = s.connections.filter(c => c.id !== id)
-    return { connections, netlist: buildNetlist(connections) }
-  }),
+  addConnection: (conn) => {
+    set(s => {
+      const connections = [...s.connections, conn]
+      return { connections, netlist: buildNetlist(connections) }
+    })
+    if (get().mode === 'circuit') get()._rerunCircuit()
+  },
+
+  removeConnection: (id) => {
+    set(s => {
+      const connections = s.connections.filter(c => c.id !== id)
+      return { connections, netlist: buildNetlist(connections) }
+    })
+    if (get().mode === 'circuit') get()._rerunCircuit()
+  },
 
   setFirmwareSource: (source) => set({ firmwareSource: source }),
 
@@ -86,6 +127,14 @@ export const useSimStore = create<SimStore>((set, get) => ({
     const s = get()
     if (s.status === 'running') return
     if (s._intervalId) clearInterval(s._intervalId)
+
+    if (s.mode === 'circuit') {
+      get()._rerunCircuit()
+      set({ status: 'running' })
+      const intervalId = setInterval(() => get()._doTick(), TICK_INTERVALS[s.speed === 'step' ? 'normal' : s.speed])
+      set({ _intervalId: intervalId })
+      return
+    }
 
     const firmware = compileFirmware(s.firmwareSource)
     const mcu = createVirtualMCU('mcu0')
@@ -124,10 +173,17 @@ export const useSimStore = create<SimStore>((set, get) => ({
         c.type === 'BUTTON' ? { ...c, state: { kind: 'BUTTON' as const, pressed: false } } : c
       ),
     }))
+    if (get().mode === 'circuit') {
+      setTimeout(() => get()._rerunCircuit(), 0)
+    }
   },
 
   step: () => {
     const s = get()
+    if (s.mode === 'circuit') {
+      get()._rerunCircuit()
+      return
+    }
     if (s.status === 'idle') {
       const firmware = compileFirmware(s.firmwareSource)
       const mcu = createVirtualMCU('mcu0')
@@ -148,30 +204,54 @@ export const useSimStore = create<SimStore>((set, get) => ({
     }
   },
 
-  pressButton: (componentId, pressed) => set(s => {
-    const comp = s.components.find(c => c.id === componentId)
-    if (!comp || comp.type !== 'BUTTON') return s
+  pressButton: (componentId, pressed) => {
+    set(s => {
+      const comp = s.components.find(c => c.id === componentId)
+      if (!comp || comp.type !== 'BUTTON') return s
 
-    const buttonPin = comp.pins[0]
-    if (!buttonPin) return s
+      const components = s.components.map(c =>
+        c.id === componentId ? { ...c, state: { kind: 'BUTTON' as const, pressed } } : c
+      )
 
-    const net = Array.from(s.netlist.values()).find(n => n.pinIds.includes(buttonPin.id))
-    const mcuPinId = net?.pinIds.find(p => p.startsWith('mcu0_PA'))
+      if (s.mode === 'firmware') {
+        // 펌웨어 모드: MCU 핀 입력 반영
+        const buttonPin = comp.pins[0]
+        if (!buttonPin) return { ...s, components }
+        const net = Array.from(s.netlist.values()).find(n => n.pinIds.includes(buttonPin.id))
+        const mcuPinId = net?.pinIds.find(p => p.startsWith('mcu0_PA'))
+        let mcu = s.mcu
+        if (mcuPinId) {
+          const pinName = mcuPinId.replace('mcu0_', '') as PinName
+          mcu = setInputPin(s.mcu, pinName, pressed ? 1 : 0)
+        }
+        return { mcu, components }
+      }
 
-    let mcu = s.mcu
-    if (mcuPinId) {
-      const pinName = mcuPinId.replace('mcu0_', '') as PinName
-      mcu = setInputPin(s.mcu, pinName, pressed ? 1 : 0)
-    }
+      return { components }
+    })
+    // 회로 모드: 즉시 재계산 (버튼 상태 반영)
+    if (get().mode === 'circuit') get()._rerunCircuit()
+  },
 
-    const components = s.components.map(c =>
-      c.id === componentId ? { ...c, state: { kind: 'BUTTON' as const, pressed } } : c
-    )
-    return { mcu, components }
-  }),
+  _rerunCircuit: () => {
+    const s = get()
+    const result = circuitTick(s.components, s.connections, s.netlist)
+    set({
+      components: result.components,
+      netlist: result.netlist,
+      highlightedPins: result.changedPins,
+      highlightedComponentIds: result.changedComponentIds,
+    })
+  },
 
   _doTick: () => {
     const s = get()
+    if (s.mode === 'circuit') {
+      get()._rerunCircuit()
+      set(st => ({ tickCount: st.tickCount + 1 }))
+      return
+    }
+
     if (s.status !== 'running' && s.status !== 'paused') return
     if (s.firmware.done) {
       const { _intervalId } = get()

@@ -5,11 +5,26 @@ import { WirePath } from './WirePath'
 import type { Pin, Component } from '../../engine/types'
 import { getPinNet } from '../../engine/netlist'
 
-const PALETTE_ITEMS: Array<{ type: Component['type']; label: string; color: string }> = [
-  { type: 'MCU', label: '+ MCU', color: '#1e3a5f' },
-  { type: 'LED', label: '+ LED', color: '#374151' },
-  { type: 'BUTTON', label: '+ Button', color: '#4b5563' },
-  { type: 'RESISTOR', label: '+ R', color: '#374151' },
+interface PaletteItem {
+  type: Component['type']
+  label: string
+  emoji: string
+  desc: string
+}
+
+const CIRCUIT_PALETTE: PaletteItem[] = [
+  { type: 'VCC',     label: '전지(+)',   emoji: '🔋', desc: '전기를 공급해요' },
+  { type: 'GND',     label: '접지(-)',   emoji: '⏚',  desc: '전기가 돌아가요' },
+  { type: 'LED',     label: 'LED',      emoji: '💡', desc: '빛이 나요' },
+  { type: 'BUTTON',  label: '버튼',     emoji: '🔘', desc: '누르면 연결돼요' },
+  { type: 'RESISTOR',label: '저항',     emoji: '🟫', desc: '전기를 줄여줘요' },
+]
+
+const FIRMWARE_PALETTE: PaletteItem[] = [
+  { type: 'MCU',     label: 'MCU',      emoji: '🖥', desc: '두뇌 칩' },
+  { type: 'LED',     label: 'LED',      emoji: '💡', desc: '빛이 나요' },
+  { type: 'BUTTON',  label: '버튼',     emoji: '🔘', desc: '버튼' },
+  { type: 'RESISTOR',label: '저항',     emoji: '🟫', desc: '저항' },
 ]
 
 let compCounter = 0
@@ -28,7 +43,7 @@ function makeComponent(type: Component['type'], id: string, pos: { x: number; y:
     case 'LED': return {
       id, type, label: 'LED', position: pos,
       pins: [
-        { id: `${id}_anode`, componentId: id, name: 'anode', role: 'anode', position: { x: pos.x + 18, y: pos.y } },
+        { id: `${id}_anode`,   componentId: id, name: 'anode',   role: 'anode',   position: { x: pos.x + 18, y: pos.y } },
         { id: `${id}_cathode`, componentId: id, name: 'cathode', role: 'cathode', position: { x: pos.x + 18, y: pos.y + 56 } },
       ],
       state: { kind: 'LED', on: false, brightness: 0 },
@@ -36,7 +51,7 @@ function makeComponent(type: Component['type'], id: string, pos: { x: number; y:
     case 'BUTTON': return {
       id, type, label: 'BTN', position: pos,
       pins: [
-        { id: `${id}_A`, componentId: id, name: 'A', role: 'in', position: { x: pos.x, y: pos.y + 24 } },
+        { id: `${id}_A`, componentId: id, name: 'A', role: 'in',  position: { x: pos.x,      y: pos.y + 24 } },
         { id: `${id}_B`, componentId: id, name: 'B', role: 'out', position: { x: pos.x + 48, y: pos.y + 24 } },
       ],
       state: { kind: 'BUTTON', pressed: false },
@@ -44,8 +59,22 @@ function makeComponent(type: Component['type'], id: string, pos: { x: number; y:
     case 'RESISTOR': return {
       id, type, label: 'R', position: pos,
       pins: [
-        { id: `${id}_A`, componentId: id, name: 'A', role: 'in', position: { x: pos.x, y: pos.y + 12 } },
+        { id: `${id}_A`, componentId: id, name: 'A', role: 'in',  position: { x: pos.x,      y: pos.y + 12 } },
         { id: `${id}_B`, componentId: id, name: 'B', role: 'out', position: { x: pos.x + 64, y: pos.y + 12 } },
+      ],
+      state: { kind: 'PASSIVE' },
+    }
+    case 'VCC': return {
+      id, type, label: '전지(+)', position: pos,
+      pins: [
+        { id: `${id}_out`, componentId: id, name: 'out', role: 'power', position: { x: pos.x + 20, y: pos.y + 48 } },
+      ],
+      state: { kind: 'PASSIVE' },
+    }
+    case 'GND': return {
+      id, type, label: '접지(-)', position: pos,
+      pins: [
+        { id: `${id}_in`, componentId: id, name: 'in', role: 'gnd', position: { x: pos.x + 20, y: pos.y } },
       ],
       state: { kind: 'PASSIVE' },
     }
@@ -55,13 +84,15 @@ function makeComponent(type: Component['type'], id: string, pos: { x: number; y:
 
 export function SimCanvas() {
   const {
-    components, connections, netlist,
+    mode, components, connections, netlist,
     highlightedPins, highlightedComponentIds,
-    addComponent, updateComponentPosition, addConnection, removeConnection, pressButton,
+    addComponent, updateComponentPosition, addConnection, removeConnection, removeComponent, pressButton,
   } = useSimStore()
 
   const [pendingPin, setPendingPin] = useState<Pin | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
+
+  const palette = mode === 'circuit' ? CIRCUIT_PALETTE : FIRMWARE_PALETTE
 
   const handlePaletteAdd = useCallback((type: Component['type']) => {
     const id = `${type.toLowerCase()}${compCounter++}`
@@ -74,7 +105,7 @@ export function SimCanvas() {
       setPendingPin(pin)
       return
     }
-    if (pendingPin.id !== pin.id) {
+    if (pendingPin.id !== pin.id && pendingPin.componentId !== pin.componentId) {
       addConnection({ id: `conn_${Date.now()}`, fromPinId: pendingPin.id, toPinId: pin.id })
     }
     setPendingPin(null)
@@ -88,23 +119,29 @@ export function SimCanvas() {
     }
   }
 
-  // All pins flat
   const allPins = components.flatMap(c => c.pins)
 
   return (
     <div className="flex flex-col h-full">
       {/* Palette toolbar */}
-      <div className="flex items-center gap-2 px-3 py-2 bg-gray-800 border-b border-gray-700 shrink-0">
-        <span className="text-xs text-gray-500 mr-1">부품:</span>
-        {PALETTE_ITEMS.map(p => (
+      <div className="flex items-center gap-2 px-3 py-2 bg-gray-800 border-b border-gray-700 shrink-0 flex-wrap">
+        <span className="text-xs text-gray-500 mr-1">부품 놓기:</span>
+        {palette.map(p => (
           <button key={p.type} onClick={() => handlePaletteAdd(p.type)}
-            className="px-2.5 py-1 text-xs text-gray-200 bg-gray-700 hover:bg-gray-600 rounded border border-gray-600 transition-colors">
-            {p.label}
+            title={p.desc}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-200 bg-gray-700 hover:bg-gray-600 rounded-lg border border-gray-600 transition-all hover:scale-105 hover:shadow-lg">
+            <span className="text-base leading-none">{p.emoji}</span>
+            <span>{p.label}</span>
           </button>
         ))}
         {pendingPin && (
-          <span className="ml-3 text-xs text-purple-300 animate-pulse">
-            ✦ [{pendingPin.name}] 선택 — 연결할 핀 클릭 (캔버스 클릭으로 취소)
+          <span className="ml-3 text-xs text-purple-300 animate-pulse bg-purple-900/30 px-3 py-1.5 rounded-lg border border-purple-700">
+            ✦ [{pendingPin.name}] 선택됨 — 연결할 핀 클릭 (빈 곳 클릭으로 취소)
+          </span>
+        )}
+        {mode === 'circuit' && components.length === 0 && (
+          <span className="ml-auto text-xs text-gray-600 italic">
+            👆 위 버튼을 눌러 소자를 추가하세요
           </span>
         )}
       </div>
@@ -123,8 +160,23 @@ export function SimCanvas() {
           <pattern id="grid" x="0" y="0" width="20" height="20" patternUnits="userSpaceOnUse">
             <circle cx="10" cy="10" r="0.5" fill="#1e293b" />
           </pattern>
+          {/* LED glow filter */}
+          <filter id="ledGlow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="6" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
         <rect width="100%" height="100%" fill="url(#grid)" />
+
+        {/* Empty state hint */}
+        {mode === 'circuit' && components.length === 0 && (
+          <text x="50%" y="45%" textAnchor="middle" fill="#1e3a5f" fontSize={20} fontFamily="sans-serif">
+            🔋 전지(+)와 ⏚ 접지(-)를 놓고 💡 LED를 연결해 보세요!
+          </text>
+        )}
 
         {/* Wires */}
         {connections.map(conn => {
@@ -153,6 +205,7 @@ export function SimCanvas() {
             onMove={updateComponentPosition}
             onPinClick={handlePinClick}
             onButtonPress={comp.type === 'BUTTON' ? pressButton : undefined}
+            onRemove={removeComponent}
           />
         ))}
       </svg>
