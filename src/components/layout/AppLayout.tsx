@@ -6,6 +6,7 @@ import { NetlistPanel } from '../panels/NetlistPanel'
 import { TimeControls } from '../panels/TimeControls'
 import { ErrorPanel } from '../panels/ErrorPanel'
 import { CircuitGuide } from '../panels/CircuitGuide'
+import { CircuitAnalytics } from '../panels/CircuitAnalytics'
 import { useSimStore } from '../../store/simulationStore'
 import { blinkExample } from '../../examples/blink'
 import { buttonLEDExample } from '../../examples/buttonLED'
@@ -13,10 +14,12 @@ import { emptyExample } from '../../examples/empty'
 
 const FIRMWARE_EXAMPLES = [blinkExample, buttonLEDExample, emptyExample]
 type RightTab = 'registers' | 'netlist'
+type CircuitTab = 'guide' | 'analytics'
 
 export function AppLayout() {
-  const { mode, setMode, setFirmwareSource, reset } = useSimStore()
+  const { mode, setMode, setFirmwareSource, reset, analysisResult } = useSimStore()
   const [rightTab, setRightTab] = useState<RightTab>('registers')
+  const [circuitTab, setCircuitTab] = useState<CircuitTab>('analytics')
 
   function loadExample(ex: typeof blinkExample) {
     reset()
@@ -24,6 +27,7 @@ export function AppLayout() {
   }
 
   const isCircuit = mode === 'circuit'
+  const noiseCount = analysisResult?.noises.length ?? 0
 
   return (
     <div className="h-screen flex flex-col bg-gray-950 text-white overflow-hidden select-none">
@@ -31,6 +35,7 @@ export function AppLayout() {
       <header className="flex items-center gap-3 px-4 py-2 bg-gray-900 border-b border-gray-700 shrink-0">
         <div className="flex items-center gap-2">
           <span className="text-base font-bold text-indigo-400 tracking-tight">⚡ 회로 탐험대</span>
+          <span className="text-xs text-gray-700 hidden md:inline">Circuit Lab</span>
         </div>
 
         {/* Mode switcher */}
@@ -40,18 +45,30 @@ export function AppLayout() {
             className={`px-3 py-1.5 transition-colors ${
               isCircuit ? 'bg-emerald-800 text-emerald-100 font-semibold' : 'text-gray-400 hover:text-gray-200'
             }`}>
-            🔋 회로 탐험 (쉬움)
+            🔋 회로 탐험
           </button>
           <button
             onClick={() => { reset(); setMode('firmware') }}
             className={`px-3 py-1.5 transition-colors ${
               !isCircuit ? 'bg-indigo-800 text-indigo-100 font-semibold' : 'text-gray-400 hover:text-gray-200'
             }`}>
-            🖥 펌웨어 모드 (심화)
+            🖥 펌웨어 모드
           </button>
         </div>
 
-        {/* Firmware examples (only in firmware mode) */}
+        {/* 노이즈 카운터 */}
+        {isCircuit && noiseCount > 0 && (
+          <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+            analysisResult?.noises.some(n => n.severity === 'error')
+              ? 'bg-red-950/80 border-red-700 text-red-300 animate-pulse'
+              : 'bg-yellow-950/80 border-yellow-700 text-yellow-300'
+          }`}>
+            {analysisResult?.noises.some(n => n.severity === 'error') ? '😱' : '😬'}
+            노이즈 {noiseCount}건
+          </div>
+        )}
+
+        {/* Firmware examples */}
         {!isCircuit && (
           <>
             <div className="h-4 border-l border-gray-700 mx-1" />
@@ -67,10 +84,10 @@ export function AppLayout() {
           </>
         )}
 
-        {/* Circuit mode hint */}
+        {/* 옴의 법칙 힌트 */}
         {isCircuit && (
-          <span className="ml-auto text-xs text-gray-600">
-            소자를 놓고 핀끼리 연결하면 회로가 자동으로 동작해요 ✨
+          <span className="ml-auto text-xs text-gray-700 hidden lg:block">
+            Ohm: V = IR · LED R = (Vcc − Vf) / I
           </span>
         )}
       </header>
@@ -81,17 +98,35 @@ export function AppLayout() {
       {/* Main content */}
       <div className="flex flex-1 min-h-0">
         {/* Canvas */}
-        <div className={`flex-1 min-w-0 border-r border-gray-700 overflow-hidden`}>
+        <div className="flex-1 min-w-0 border-r border-gray-700 overflow-hidden">
           <SimCanvas />
         </div>
 
         {/* Right sidebar */}
-        <div className={`flex flex-col border-l border-gray-700 min-h-0 ${isCircuit ? 'w-72' : 'w-96'}`}>
+        <div className={`flex flex-col border-l border-gray-700 min-h-0 ${isCircuit ? 'w-80' : 'w-96'}`}>
           {isCircuit ? (
-            /* Circuit mode: 가이드 패널 */
-            <CircuitGuide />
+            <>
+              {/* Circuit mode tabs */}
+              <div className="flex border-b border-gray-700 bg-gray-800 shrink-0">
+                {(['analytics', 'guide'] as CircuitTab[]).map(tab => (
+                  <button key={tab} onClick={() => setCircuitTab(tab)}
+                    className={`flex-1 px-3 py-2 text-xs transition-colors ${
+                      circuitTab === tab
+                        ? 'text-white border-b-2 border-emerald-500 bg-gray-900'
+                        : 'text-gray-500 hover:text-gray-300'
+                    }`}>
+                    {tab === 'analytics'
+                      ? `⚙ 회로 해석${noiseCount > 0 ? ` (${noiseCount}⚠)` : ''}`
+                      : '📖 사용 가이드'}
+                  </button>
+                ))}
+              </div>
+              <div className="flex-1 min-h-0 overflow-hidden">
+                {circuitTab === 'analytics' ? <CircuitAnalytics /> : <CircuitGuide />}
+              </div>
+            </>
           ) : (
-            /* Firmware mode: 레지스터 + 에디터 */
+            /* Firmware mode */
             <>
               <div className="flex border-b border-gray-700 bg-gray-800 shrink-0">
                 {(['registers', 'netlist'] as RightTab[]).map(tab => (

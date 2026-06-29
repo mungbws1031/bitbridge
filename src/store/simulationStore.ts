@@ -1,6 +1,9 @@
 // src/store/simulationStore.ts
 import { create } from 'zustand'
-import type { Component, Connection, Netlist, SimWarning, SimSpeed, SimStatus, RegisterName } from '../engine/types'
+import type {
+  Component, Connection, Netlist, SimWarning, SimSpeed, SimStatus,
+  RegisterName, CircuitAnalysisResult,
+} from '../engine/types'
 import type { VirtualMCU } from '../engine/virtualMCU'
 import type { FirmwareRuntime } from '../engine/interpreter'
 import { createVirtualMCU, setInputPin } from '../engine/virtualMCU'
@@ -34,6 +37,11 @@ interface SimStore {
   highlightedPins: string[]
   highlightedComponentIds: string[]
 
+  /** 회로 해석 결과 (circuit 모드) */
+  analysisResult: CircuitAnalysisResult | null
+  /** 선택된 부품 ID (사이드바 편집) */
+  selectedComponentId: string | null
+
   setMode: (mode: SimMode) => void
   addComponent: (comp: Component) => void
   updateComponentPosition: (id: string, pos: { x: number; y: number }) => void
@@ -41,6 +49,8 @@ interface SimStore {
   addConnection: (conn: Connection) => void
   removeConnection: (id: string) => void
   setFirmwareSource: (source: string) => void
+  selectComponent: (id: string | null) => void
+  setComponentValue: (id: string, value: number) => void
 
   run: () => void
   pause: () => void
@@ -69,16 +79,15 @@ export const useSimStore = create<SimStore>((set, get) => ({
   highlightedRegisters: [],
   highlightedPins: [],
   highlightedComponentIds: [],
+  analysisResult: null,
+  selectedComponentId: null,
   _intervalId: null,
 
   setMode: (mode) => {
     const { _intervalId } = get()
     if (_intervalId) clearInterval(_intervalId)
-    set({ mode, status: 'idle', _intervalId: null, tickCount: 0 })
-    if (mode === 'circuit') {
-      // 즉시 회로 계산
-      setTimeout(() => get()._rerunCircuit(), 0)
-    }
+    set({ mode, status: 'idle', _intervalId: null, tickCount: 0, analysisResult: null })
+    if (mode === 'circuit') setTimeout(() => get()._rerunCircuit(), 0)
   },
 
   addComponent: (comp) => {
@@ -100,7 +109,11 @@ export const useSimStore = create<SimStore>((set, get) => ({
       const connections = s.connections.filter(
         c => !removedPinIds.has(c.fromPinId) && !removedPinIds.has(c.toPinId)
       )
-      return { components, connections, netlist: buildNetlist(connections) }
+      return {
+        components, connections,
+        netlist: buildNetlist(connections),
+        selectedComponentId: s.selectedComponentId === id ? null : s.selectedComponentId,
+      }
     })
     if (get().mode === 'circuit') get()._rerunCircuit()
   },
@@ -123,6 +136,15 @@ export const useSimStore = create<SimStore>((set, get) => ({
 
   setFirmwareSource: (source) => set({ firmwareSource: source }),
 
+  selectComponent: (id) => set({ selectedComponentId: id }),
+
+  setComponentValue: (id, value) => {
+    set(s => ({
+      components: s.components.map(c => c.id === id ? { ...c, value } : c),
+    }))
+    if (get().mode === 'circuit') get()._rerunCircuit()
+  },
+
   run: () => {
     const s = get()
     if (s.status === 'running') return
@@ -131,7 +153,10 @@ export const useSimStore = create<SimStore>((set, get) => ({
     if (s.mode === 'circuit') {
       get()._rerunCircuit()
       set({ status: 'running' })
-      const intervalId = setInterval(() => get()._doTick(), TICK_INTERVALS[s.speed === 'step' ? 'normal' : s.speed])
+      const intervalId = setInterval(
+        () => get()._doTick(),
+        TICK_INTERVALS[s.speed === 'step' ? 'normal' : s.speed]
+      )
       set({ _intervalId: intervalId })
       return
     }
@@ -167,23 +192,22 @@ export const useSimStore = create<SimStore>((set, get) => ({
       highlightedRegisters: [],
       highlightedPins: [],
       highlightedComponentIds: [],
+      analysisResult: null,
       _intervalId: null,
       components: s.components.map(c =>
-        c.type === 'LED' ? { ...c, state: { kind: 'LED' as const, on: false, brightness: 0 } } :
-        c.type === 'BUTTON' ? { ...c, state: { kind: 'BUTTON' as const, pressed: false } } : c
+        c.type === 'LED'     ? { ...c, state: { kind: 'LED'     as const, on: false, brightness: 0 } } :
+        c.type === 'BUTTON'  ? { ...c, state: { kind: 'BUTTON'  as const, pressed: false } } :
+        c.type === 'BUZZER'  ? { ...c, state: { kind: 'BUZZER'  as const, on: false } } :
+        c.type === 'VOLTMETER' ? { ...c, state: { kind: 'VOLTMETER' as const, voltage: 0 } } :
+        c
       ),
     }))
-    if (get().mode === 'circuit') {
-      setTimeout(() => get()._rerunCircuit(), 0)
-    }
+    if (get().mode === 'circuit') setTimeout(() => get()._rerunCircuit(), 0)
   },
 
   step: () => {
     const s = get()
-    if (s.mode === 'circuit') {
-      get()._rerunCircuit()
-      return
-    }
+    if (s.mode === 'circuit') { get()._rerunCircuit(); return }
     if (s.status === 'idle') {
       const firmware = compileFirmware(s.firmwareSource)
       const mcu = createVirtualMCU('mcu0')
@@ -208,13 +232,10 @@ export const useSimStore = create<SimStore>((set, get) => ({
     set(s => {
       const comp = s.components.find(c => c.id === componentId)
       if (!comp || comp.type !== 'BUTTON') return s
-
       const components = s.components.map(c =>
         c.id === componentId ? { ...c, state: { kind: 'BUTTON' as const, pressed } } : c
       )
-
       if (s.mode === 'firmware') {
-        // 펌웨어 모드: MCU 핀 입력 반영
         const buttonPin = comp.pins[0]
         if (!buttonPin) return { ...s, components }
         const net = Array.from(s.netlist.values()).find(n => n.pinIds.includes(buttonPin.id))
@@ -226,10 +247,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
         }
         return { mcu, components }
       }
-
       return { components }
     })
-    // 회로 모드: 즉시 재계산 (버튼 상태 반영)
     if (get().mode === 'circuit') get()._rerunCircuit()
   },
 
@@ -241,6 +260,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       netlist: result.netlist,
       highlightedPins: result.changedPins,
       highlightedComponentIds: result.changedComponentIds,
+      analysisResult: result.analysis,
     })
   },
 

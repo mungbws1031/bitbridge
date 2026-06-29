@@ -1,96 +1,106 @@
-// 기초 회로 시뮬레이터: VCC/GND → 자동 신호 전파 (펌웨어 불필요)
+// 기초 회로 시뮬레이터 — MNA 기반 DC 해석
 import type { Component, Connection, Netlist } from './types'
-import { buildNetlist, propagateSignal } from './netlist'
+import { buildNetlist } from './netlist'
+import { analyzeCircuit, isLEDOn } from './circuitAnalysis'
+import type { CircuitAnalysisResult } from './types'
 
 export interface CircuitTickResult {
   components: Component[]
   netlist: Netlist
   changedPins: string[]
   changedComponentIds: string[]
+  analysis: CircuitAnalysisResult
 }
 
 export function circuitTick(
   components: Component[],
   connections: Connection[],
-  prevNetlist: Netlist,
+  _prevNetlist: Netlist,
 ): CircuitTickResult {
-  let netlist = buildNetlist(connections)
-  const changedPins: string[] = []
+  const netlist = buildNetlist(connections)
+
+  // MNA 해석
+  const analysis = analyzeCircuit(components, connections, netlist)
+
   const changedComponentIds: string[] = []
-
-  // 1) VCC 핀 → signal=1, GND 핀 → signal=0 설정
-  for (const comp of components) {
-    if (comp.type === 'VCC') {
-      for (const pin of comp.pins) {
-        const net = netlist.get(_findNetId(netlist, pin.id) ?? '')
-        if (net && net.signal !== 1) {
-          netlist = propagateSignal(netlist, net.id, 1)
-          changedPins.push(pin.id)
-        }
-      }
-    }
-    if (comp.type === 'GND') {
-      for (const pin of comp.pins) {
-        const net = netlist.get(_findNetId(netlist, pin.id) ?? '')
-        if (net && net.signal !== 0) {
-          netlist = propagateSignal(netlist, net.id, 0)
-          changedPins.push(pin.id)
-        }
-      }
-    }
-  }
-
-  // 2) BUTTON pressed → A핀 net signal을 B핀 net으로 전파
-  for (const comp of components) {
-    if (comp.type === 'BUTTON') {
-      const state = comp.state as { kind: 'BUTTON'; pressed: boolean }
-      if (!state.pressed) continue
-      const pinA = comp.pins.find(p => p.name === 'A')
-      const pinB = comp.pins.find(p => p.name === 'B')
-      if (!pinA || !pinB) continue
-
-      const netA = netlist.get(_findNetId(netlist, pinA.id) ?? '')
-      const netB = netlist.get(_findNetId(netlist, pinB.id) ?? '')
-      if (netA && netB && netA.signal !== netB.signal) {
-        // 더 높은 신호(VCC 쪽)가 우선
-        const dominantSignal = netA.signal === 1 || netB.signal === 1 ? 1 : 0
-        netlist = propagateSignal(netlist, netA.id, dominantSignal)
-        netlist = propagateSignal(netlist, netB.id, dominantSignal)
-        changedPins.push(pinA.id, pinB.id)
-      }
-    }
-  }
-
-  // 3) LED: anode net=1 AND cathode net=0 이면 ON
   let updatedComponents = components
+
+  // 부품 상태 갱신 (전압 기반)
   for (const comp of components) {
-    if (comp.type !== 'LED') continue
-    const anodePin = comp.pins.find(p => p.role === 'anode')
-    const cathodePin = comp.pins.find(p => p.role === 'cathode')
-    if (!anodePin || !cathodePin) continue
+    if (comp.type === 'LED') {
+      const on = isLEDOn(comp, analysis.nodeVoltages, netlist)
+      const prev = (comp.state as { kind: 'LED'; on: boolean }).on
+      if (on !== prev) {
+        updatedComponents = updatedComponents.map(c =>
+          c.id === comp.id
+            ? { ...c, state: { kind: 'LED' as const, on, brightness: on ? 1 : 0 } }
+            : c
+        )
+        changedComponentIds.push(comp.id)
+      }
+    }
 
-    const anodeNet = netlist.get(_findNetId(netlist, anodePin.id) ?? '')
-    const cathodeNet = netlist.get(_findNetId(netlist, cathodePin.id) ?? '')
+    if (comp.type === 'BUZZER') {
+      const on = isLEDOn(comp, analysis.nodeVoltages, netlist)
+      const prev = (comp.state as { kind: 'BUZZER'; on: boolean }).on
+      if (on !== prev) {
+        updatedComponents = updatedComponents.map(c =>
+          c.id === comp.id
+            ? { ...c, state: { kind: 'BUZZER' as const, on } }
+            : c
+        )
+        changedComponentIds.push(comp.id)
+      }
+    }
 
-    const shouldBeOn = (anodeNet?.signal ?? 0) === 1 && (cathodeNet?.signal ?? 1) === 0
-    const isOn = (comp.state as { kind: 'LED'; on: boolean }).on
-
-    if (shouldBeOn !== isOn) {
-      updatedComponents = updatedComponents.map(c =>
-        c.id === comp.id
-          ? { ...c, state: { kind: 'LED' as const, on: shouldBeOn, brightness: shouldBeOn ? 1 : 0 } }
-          : c
-      )
-      if (!changedComponentIds.includes(comp.id)) changedComponentIds.push(comp.id)
+    if (comp.type === 'VOLTMETER') {
+      const pinP = comp.pins.find(p => p.name === '+')
+      const pinN = comp.pins.find(p => p.name === '-')
+      if (pinP && pinN) {
+        const vP = _findNetVoltage(netlist, analysis.nodeVoltages, pinP.id)
+        const vN = _findNetVoltage(netlist, analysis.nodeVoltages, pinN.id)
+        const voltage = vP - vN
+        const prev = (comp.state as { kind: 'VOLTMETER'; voltage: number }).voltage
+        if (Math.abs(voltage - prev) > 0.001) {
+          updatedComponents = updatedComponents.map(c =>
+            c.id === comp.id
+              ? { ...c, state: { kind: 'VOLTMETER' as const, voltage } }
+              : c
+          )
+          changedComponentIds.push(comp.id)
+        }
+      }
     }
   }
 
-  return { components: updatedComponents, netlist, changedPins, changedComponentIds }
+  // 넷 signal 갱신 (전압 2.5V 기준)
+  let updatedNetlist = netlist
+  for (const [netId] of netlist) {
+    const v = analysis.nodeVoltages.get(netId) ?? 0
+    const signal: 0 | 1 = v > 2.5 ? 1 : 0
+    const net = updatedNetlist.get(netId)!
+    if (net.signal !== signal || net.voltage !== v) {
+      updatedNetlist = new Map(updatedNetlist)
+      updatedNetlist.set(netId, { ...net, signal, voltage: v })
+    }
+  }
+
+  return {
+    components: updatedComponents,
+    netlist: updatedNetlist,
+    changedPins: [],
+    changedComponentIds,
+    analysis,
+  }
 }
 
-function _findNetId(netlist: Netlist, pinId: string): string | undefined {
-  for (const [id, net] of netlist) {
-    if (net.pinIds.includes(pinId)) return id
+function _findNetVoltage(
+  netlist: Netlist,
+  nodeVoltages: Map<string, number>,
+  pinId: string,
+): number {
+  for (const [netId, net] of netlist) {
+    if (net.pinIds.includes(pinId)) return nodeVoltages.get(netId) ?? 0
   }
-  return undefined
+  return 0
 }
