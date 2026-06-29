@@ -12,6 +12,7 @@ export interface VirtualMCU {
 export function createVirtualMCU(id: string): VirtualMCU {
   const pinMap: Record<string, string> = {}
   PIN_NAMES.forEach(name => { pinMap[name] = `${id}_${name}` })
+
   return {
     id,
     registers: {
@@ -55,7 +56,7 @@ export function getPinSignal(mcu: VirtualMCU, pinName: PinName): 0 | 1 {
   const odr = mcu.registers.ODR_A.value
   const idr = mcu.registers.IDR_A.value
   const isOutput = (ddr >> bit) & 1
-  return (((isOutput ? odr : idr) >> bit) & 1) as 0 | 1
+  return ((isOutput ? odr : idr) >> bit) & 1 as 0 | 1
 }
 
 export function setInputPin(mcu: VirtualMCU, pinName: PinName, signal: 0 | 1): VirtualMCU {

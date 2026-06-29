@@ -1,3 +1,5 @@
+// src/engine/types.ts
+
 export type ComponentType = 'MCU' | 'LED' | 'BUTTON' | 'RESISTOR' | 'VCC' | 'GND'
 
 export interface Pin {
@@ -18,9 +20,9 @@ export interface Component {
 }
 
 export type ComponentState =
-  | { kind: 'LED'; on: boolean; brightness: number }
+  | { kind: 'LED';    on: boolean; brightness: number }
   | { kind: 'BUTTON'; pressed: boolean }
-  | { kind: 'MCU'; active: boolean }
+  | { kind: 'MCU';    active: boolean }
   | { kind: 'PASSIVE' }
 
 export interface Connection {
@@ -59,7 +61,15 @@ export interface SimulationState {
   errorMessage: string | null
 }
 
-export type WarningKind = 'UNCONNECTED_PIN' | 'DIRECTION_MISMATCH' | 'SHORT_CIRCUIT'
+export interface FirmwareProgram {
+  source: string
+  generator: Generator | null
+}
+
+export type WarningKind =
+  | 'UNCONNECTED_PIN'
+  | 'DIRECTION_MISMATCH'
+  | 'SHORT_CIRCUIT'
 
 export interface SimWarning {
   id: string
