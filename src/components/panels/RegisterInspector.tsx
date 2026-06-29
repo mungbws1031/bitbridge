@@ -1,4 +1,3 @@
-import React from 'react'
 import { useSimStore } from '../../store/simulationStore'
 import type { RegisterName } from '../../engine/types'
 

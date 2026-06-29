@@ -1,4 +1,3 @@
-import React from 'react'
 import type { Pin } from '../../engine/types'
 
 interface Props {

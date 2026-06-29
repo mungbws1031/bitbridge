@@ -13,7 +13,7 @@
  *  7. 전류·전력 계산 → 노이즈 검출
  */
 
-import type { Component, Connection, Netlist, CircuitAnalysisResult, NoiseEvent } from './types'
+import type { Component, Netlist, CircuitAnalysisResult, NoiseEvent } from './types'
 
 // ── 물리 상수 ──────────────────────────────────────────────────
 const VCC_VOLTAGE   = 5.0    // V
@@ -28,9 +28,7 @@ const CAP_G         = OPEN_G // DC에서 커패시터 = 개방
 const BUZZ_VF       = 1.8    // V  (부저 순방향 전압)
 const DIODE_VF      = 0.7    // V  (일반 다이오드)
 const NPN_VBE       = 0.7    // V  (베이스-이미터 전압)
-const NPN_BETA      = 100    // DC 전류이득 hFE
 const HIGH_POWER_W  = 0.25   // W  (저항 최대 정격)
-const SHORT_R_OHMS  = 1.0    // Ω  이하면 단락으로 판단
 
 // ── 헬퍼 ──────────────────────────────────────────────────────
 function findNetId(netlist: Netlist, pinId: string): string | undefined {
@@ -80,13 +78,13 @@ function solveGJ(G: number[][], I: number[]): number[] {
     }
   }
 
-  return M.map((row, i) => row[n])
+  return M.map((row, _i) => row[n])
 }
 
 // ── 메인 해석 함수 ─────────────────────────────────────────────
 export function analyzeCircuit(
   components: Component[],
-  connections: Connection[],
+  _connections: unknown,
   netlist: Netlist,
 ): CircuitAnalysisResult {
   if (netlist.size === 0 || components.length === 0) return emptyResult()
@@ -109,11 +107,6 @@ export function analyzeCircuit(
     const G: number[][] = Array.from({ length: n }, () => new Array(n).fill(0))
     const Iv: number[] = new Array(n).fill(0)
 
-    function stamp(i: number, j: number, g: number) {
-      if (i >= 0) { G[i][i] += g; Iv[i] -= g * 0 } // auto-handle via matrix
-      if (j >= 0) { G[j][j] += g }
-      if (i >= 0 && j >= 0) { G[i][j] -= g; G[j][i] -= g }
-    }
     function stampFull(i: number, j: number, g: number) {
       if (i >= 0 && j >= 0) {
         G[i][i] += g; G[j][j] += g; G[i][j] -= g; G[j][i] -= g
@@ -129,9 +122,8 @@ export function analyzeCircuit(
       G[i][i] += PENALTY
       Iv[i] += PENALTY * voltage
     }
-    function addCurrent(netId: string, current: number) {
-      const i = netIdx.get(netId)
-      if (i !== undefined) Iv[i] += current
+    function addCurrent(idx: number, current: number) {
+      if (idx >= 0) Iv[idx] += current
     }
 
     for (const comp of components) {

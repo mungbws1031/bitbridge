@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { SimCanvas } from '../canvas/SimCanvas'
 import { FirmwareEditor } from '../panels/FirmwareEditor'
 import { RegisterInspector } from '../panels/RegisterInspector'

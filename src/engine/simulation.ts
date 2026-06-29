@@ -2,7 +2,7 @@ import type { Component, Connection, Netlist, SimWarning, RegisterName } from '.
 import type { VirtualMCU } from './virtualMCU'
 import type { FirmwareRuntime } from './interpreter'
 import { writeRegister, getPinSignal, clearHighlights } from './virtualMCU'
-import { buildNetlist, getPinNet, propagateSignal } from './netlist'
+import { getPinNet, propagateSignal } from './netlist'
 import { stepFirmware } from './interpreter'
 import type { PinName } from './virtualMCU'
 import { PIN_NAMES } from './virtualMCU'

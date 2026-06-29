@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { useSimStore } from '../../store/simulationStore'
 import { ComponentNode } from './ComponentNode'
 import { WirePath } from './WirePath'

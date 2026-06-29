@@ -133,7 +133,7 @@ function ResistorSymbol({ w, h, value }: { w: number; h: number; value?: number 
   )
 }
 
-function CapacitorSymbol({ w, h, value }: { w: number; h: number; value?: number }) {
+function CapacitorSymbol({ w, h }: { w: number; h: number; value?: number }) {
   const cx = w / 2, midY = h / 2
   return (
     <>
@@ -148,7 +148,7 @@ function CapacitorSymbol({ w, h, value }: { w: number; h: number; value?: number
 }
 
 function NPNSymbol({ w, h }: { w: number; h: number }) {
-  const bx = 0, by = h / 2
+  const by = h / 2
   const cx2 = w - 4
   return (
     <>

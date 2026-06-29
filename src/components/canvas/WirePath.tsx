@@ -1,4 +1,3 @@
-import React from 'react'
 
 interface Props {
   from: { x: number; y: number }

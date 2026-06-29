@@ -1,4 +1,4 @@
-import React from 'react'
+import { useState } from 'react'
 import { useSimStore } from '../../store/simulationStore'
 import type { Component } from '../../engine/types'
 
@@ -127,7 +127,7 @@ export function CircuitAnalytics() {
 function ComponentEditor({
   comp, onValueChange,
 }: { comp: Component; onValueChange: (id: string, val: number) => void }) {
-  const [inputVal, setInputVal] = React.useState(String(comp.value ?? ''))
+  const [inputVal, setInputVal] = useState(String(comp.value ?? ''))
 
   const info = COMP_INFO[comp.type]
   if (!info) return <div className="text-gray-600 text-xs">이 부품은 설정값이 없어요</div>
