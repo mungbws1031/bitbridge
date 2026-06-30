@@ -51,6 +51,7 @@ interface SimStore {
   setFirmwareSource: (source: string) => void
   selectComponent: (id: string | null) => void
   setComponentValue: (id: string, value: number) => void
+  loadExample: (components: Component[], connections: Connection[]) => void
 
   run: () => void
   pause: () => void
@@ -137,6 +138,14 @@ export const useSimStore = create<SimStore>((set, get) => ({
   setFirmwareSource: (source) => set({ firmwareSource: source }),
 
   selectComponent: (id) => set({ selectedComponentId: id }),
+
+  loadExample: (components, connections) => {
+    const { _intervalId } = get()
+    if (_intervalId) clearInterval(_intervalId)
+    const netlist = buildNetlist(connections)
+    set({ components, connections, netlist, analysisResult: null, selectedComponentId: null, _intervalId: null })
+    setTimeout(() => get()._rerunCircuit(), 0)
+  },
 
   setComponentValue: (id, value) => {
     set(s => ({
