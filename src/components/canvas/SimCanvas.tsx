@@ -153,6 +153,57 @@ export function SimCanvas() {
   const [ghostPos, setGhostPos] = useState<{ x: number; y: number } | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
 
+  // ── 뷰포트 (zoom / pan) ──────────────────────────────────────────────────
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const panStart = useRef<{ mx: number; my: number; px: number; py: number } | null>(null)
+  const isPanning = useRef(false)
+
+  // 스크롤 줌 (마우스 포인터 중심)
+  const handleWheel = useCallback((e: React.WheelEvent<SVGSVGElement>) => {
+    e.preventDefault()
+    const svg = svgRef.current
+    if (!svg) return
+    const rect = svg.getBoundingClientRect()
+    const mx = e.clientX - rect.left
+    const my = e.clientY - rect.top
+    const delta = e.deltaY > 0 ? 0.85 : 1.18
+    setZoom(z => {
+      const next = Math.min(Math.max(z * delta, 0.2), 5)
+      // 마우스 포인터 위치 고정
+      setPan(p => ({
+        x: mx - (mx - p.x) * (next / z),
+        y: my - (my - p.y) * (next / z),
+      }))
+      return next
+    })
+  }, [])
+
+  // 중간 버튼 또는 Space+드래그 팬
+  const handleMouseDown = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    const isMiddle = e.button === 1
+    const isSpacePan = e.button === 0 && !placingType && !pendingPin && e.altKey
+    if (isMiddle || isSpacePan) {
+      e.preventDefault()
+      isPanning.current = true
+      panStart.current = { mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y }
+    }
+  }, [pan, placingType, pendingPin])
+
+  const handleMouseMovePan = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    if (isPanning.current && panStart.current) {
+      setPan({
+        x: panStart.current.px + (e.clientX - panStart.current.mx),
+        y: panStart.current.py + (e.clientY - panStart.current.my),
+      })
+    }
+  }, [])
+
+  const handleMouseUp = useCallback(() => {
+    isPanning.current = false
+    panStart.current = null
+  }, [])
+
   const palette = mode === 'circuit' ? CIRCUIT_PALETTE : FIRMWARE_PALETTE
 
   // 그룹별 팔레트 렌더
@@ -160,16 +211,15 @@ export function SimCanvas() {
     ? ['power', 'passive', 'active', 'measure'] as const
     : ['active', 'passive'] as const
 
-  // SVG 좌표 변환
+  // SVG 좌표 변환 (zoom/pan 반영)
   const svgPoint = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current
     if (!svg) return { x: 0, y: 0 }
-    const pt = svg.createSVGPoint()
-    pt.x = e.clientX
-    pt.y = e.clientY
-    const tp = pt.matrixTransform(svg.getScreenCTM()!.inverse())
-    return { x: Math.round(tp.x / 10) * 10, y: Math.round(tp.y / 10) * 10 }
-  }, [])
+    const rect = svg.getBoundingClientRect()
+    const rawX = (e.clientX - rect.left - pan.x) / zoom
+    const rawY = (e.clientY - rect.top  - pan.y) / zoom
+    return { x: Math.round(rawX / 10) * 10, y: Math.round(rawY / 10) * 10 }
+  }, [zoom, pan])
 
   // 팔레트 클릭 → 배치 모드 진입
   const handlePaletteSelect = useCallback((type: Component['type']) => {
@@ -204,9 +254,10 @@ export function SimCanvas() {
   }, [placingType, svgPoint, addComponent, selectComponent])
 
   const handleMouseMove = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
+    handleMouseMovePan(e)
     if (placingType) setGhostPos(svgPoint(e))
-    else setGhostPos(null)
-  }, [placingType, svgPoint])
+    else if (!isPanning.current) setGhostPos(null)
+  }, [placingType, svgPoint, handleMouseMovePan])
 
   // Escape로 배치 모드 취소
   useEffect(() => {
@@ -256,10 +307,10 @@ export function SimCanvas() {
             </div>
           )
         })}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1.5">
           {placingType && (
             <span className="text-xs text-indigo-300 animate-pulse bg-indigo-900/40 px-2 py-1 rounded-lg border border-indigo-700">
-              📍 PCB 위 클릭해서 배치 · Shift+클릭: 연속 배치 · ESC: 취소
+              📍 클릭 배치 · Shift: 연속 · ESC: 취소
             </span>
           )}
           {pendingPin && !placingType && (
@@ -267,6 +318,18 @@ export function SimCanvas() {
               ✦ [{pendingPin.name}] — 연결할 핀 클릭
             </span>
           )}
+          {/* 줌 컨트롤 */}
+          <div className="flex items-center gap-0.5 ml-2 bg-gray-700/60 rounded-lg border border-gray-600 px-1 py-0.5">
+            <button onClick={() => { setZoom(z => Math.min(z * 1.25, 5)) }}
+              title="확대" className="w-6 h-6 text-gray-300 hover:text-white hover:bg-gray-600 rounded text-sm font-bold transition-colors">+</button>
+            <button onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }) }}
+              title="원래 크기로"
+              className="px-1.5 h-6 text-gray-400 hover:text-white hover:bg-gray-600 rounded text-xs transition-colors font-mono">
+              {Math.round(zoom * 100)}%
+            </button>
+            <button onClick={() => { setZoom(z => Math.max(z * 0.8, 0.2)) }}
+              title="축소" className="w-6 h-6 text-gray-300 hover:text-white hover:bg-gray-600 rounded text-sm font-bold transition-colors">−</button>
+          </div>
         </div>
       </div>
 
@@ -274,14 +337,19 @@ export function SimCanvas() {
       <svg
         ref={svgRef}
         className="flex-1 w-full h-full"
-        style={{ background: '#0f172a', cursor: placingType ? 'crosshair' : 'default' }}
+        style={{ background: '#0f172a', cursor: isPanning.current ? 'grabbing' : placingType ? 'crosshair' : 'default' }}
         onClick={handleCanvasClick}
         onMouseMove={handleMouseMove}
+        onMouseDown={handleMouseDown}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+        onWheel={handleWheel}
         tabIndex={0}
       >
         <defs>
-          <pattern id="grid" x="0" y="0" width="20" height="20" patternUnits="userSpaceOnUse">
-            <circle cx="10" cy="10" r="0.5" fill="#1e293b" />
+          <pattern id="grid" x="0" y="0" width={20 * zoom} height={20 * zoom} patternUnits="userSpaceOnUse"
+            patternTransform={`translate(${pan.x % (20 * zoom)},${pan.y % (20 * zoom)})`}>
+            <circle cx={10 * zoom} cy={10 * zoom} r={Math.max(0.4, 0.5 * zoom)} fill="#1e293b" />
           </pattern>
           <filter id="ledGlow" x="-80%" y="-80%" width="260%" height="260%">
             <feGaussianBlur stdDeviation="8" result="blur" />
@@ -300,7 +368,7 @@ export function SimCanvas() {
         </defs>
         <rect width="100%" height="100%" fill="url(#grid)" />
 
-        {/* 빈 상태 힌트 */}
+        {/* 빈 상태 힌트 (transform 밖 — 항상 화면 중앙) */}
         {mode === 'circuit' && components.length === 0 && !placingType && (
           <>
             <text x="50%" y="42%" textAnchor="middle" fill="#1e3a5f" fontSize={18} fontFamily="sans-serif">
@@ -315,66 +383,70 @@ export function SimCanvas() {
           </>
         )}
 
-        {/* 와이어 */}
-        {connections.map(conn => {
-          const fromPin = allPins.find(p => p.id === conn.fromPinId)
-          const toPin   = allPins.find(p => p.id === conn.toPinId)
-          if (!fromPin || !toPin) return null
-          const net = getPinNet(netlist, conn.fromPinId)
-          const voltage = net?.voltage ?? 0
-          const highlighted = highlightedPins.includes(conn.fromPinId) || highlightedPins.includes(conn.toPinId)
-          return (
-            <WirePath key={conn.id}
-              from={fromPin.position} to={toPin.position}
-              signal={net?.signal ?? 0}
-              voltage={voltage}
-              highlighted={highlighted}
-              onDoubleClick={() => removeConnection(conn.id)} />
-          )
-        })}
+        {/* zoom/pan transform 그룹 */}
+        <g transform={`translate(${pan.x},${pan.y}) scale(${zoom})`}>
 
-        {/* 부품 */}
-        {components.map(comp => (
-          <ComponentNode key={comp.id}
-            component={comp}
-            highlightedPins={highlightedPins}
-            pinSignals={pinSignals}
-            pinVoltages={pinVoltages}
-            highlighted={highlightedComponentIds.includes(comp.id)}
-            selected={comp.id === selectedComponentId}
-            pendingPinId={pendingPin?.id ?? null}
-            analysisResult={analysisResult}
-            onMove={updateComponentPosition}
-            onPinClick={handlePinClick}
-            onButtonPress={comp.type === 'BUTTON' ? pressButton : undefined}
-            onRemove={removeComponent}
-            onSelect={selectComponent}
-          />
-        ))}
+          {/* 와이어 */}
+          {connections.map(conn => {
+            const fromPin = allPins.find(p => p.id === conn.fromPinId)
+            const toPin   = allPins.find(p => p.id === conn.toPinId)
+            if (!fromPin || !toPin) return null
+            const net = getPinNet(netlist, conn.fromPinId)
+            const voltage = net?.voltage ?? 0
+            const highlighted = highlightedPins.includes(conn.fromPinId) || highlightedPins.includes(conn.toPinId)
+            return (
+              <WirePath key={conn.id}
+                from={fromPin.position} to={toPin.position}
+                signal={net?.signal ?? 0}
+                voltage={voltage}
+                highlighted={highlighted}
+                onDoubleClick={() => removeConnection(conn.id)} />
+            )
+          })}
 
-        {/* 배치 고스트 */}
-        {placingType && ghostPos && (() => {
-          const item = palette.find(p => p.type === placingType)
-          return (
-            <g style={{ pointerEvents: 'none', opacity: 0.55 }}>
-              <rect
-                x={ghostPos.x - 28} y={ghostPos.y - 32}
-                width={60} height={60}
-                rx={8}
-                fill="#312e81" stroke="#818cf8" strokeWidth={1.5} strokeDasharray="5,3"
-              />
-              <text x={ghostPos.x} y={ghostPos.y - 6} textAnchor="middle" fontSize={22} dominantBaseline="middle">
-                {item?.emoji ?? '?'}
-              </text>
-              <text x={ghostPos.x} y={ghostPos.y + 18} textAnchor="middle" fontSize={9} fill="#a5b4fc">
-                {item?.label}
-              </text>
-            </g>
-          )
-        })()}
+          {/* 부품 */}
+          {components.map(comp => (
+            <ComponentNode key={comp.id}
+              component={comp}
+              highlightedPins={highlightedPins}
+              pinSignals={pinSignals}
+              pinVoltages={pinVoltages}
+              highlighted={highlightedComponentIds.includes(comp.id)}
+              selected={comp.id === selectedComponentId}
+              pendingPinId={pendingPin?.id ?? null}
+              analysisResult={analysisResult}
+              onMove={updateComponentPosition}
+              onPinClick={handlePinClick}
+              onButtonPress={comp.type === 'BUTTON' ? pressButton : undefined}
+              onRemove={removeComponent}
+              onSelect={selectComponent}
+            />
+          ))}
 
-        {/* 노이즈 인디케이터 */}
-        {mode === 'circuit' && <NoiseIndicators noises={noises} />}
+          {/* 배치 고스트 */}
+          {placingType && ghostPos && (() => {
+            const item = palette.find(p => p.type === placingType)
+            return (
+              <g style={{ pointerEvents: 'none', opacity: 0.55 }}>
+                <rect
+                  x={ghostPos.x - 28} y={ghostPos.y - 32}
+                  width={60} height={60} rx={8}
+                  fill="#312e81" stroke="#818cf8" strokeWidth={1.5} strokeDasharray="5,3"
+                />
+                <text x={ghostPos.x} y={ghostPos.y - 6} textAnchor="middle" fontSize={22} dominantBaseline="middle">
+                  {item?.emoji ?? '?'}
+                </text>
+                <text x={ghostPos.x} y={ghostPos.y + 18} textAnchor="middle" fontSize={9} fill="#a5b4fc">
+                  {item?.label}
+                </text>
+              </g>
+            )
+          })()}
+
+          {/* 노이즈 인디케이터 */}
+          {mode === 'circuit' && <NoiseIndicators noises={noises} />}
+
+        </g>{/* end transform group */}
       </svg>
     </div>
   )
